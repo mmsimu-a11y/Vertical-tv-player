@@ -45,8 +45,8 @@ jobs:
                   applicationId "com.mycompany.verticaltvplayer"
                   minSdkVersion 21
                   targetSdkVersion 33
-                  versionCode 2
-                  versionName "2.0"
+                  versionCode 3
+                  versionName "3.0"
               }
           }
           EOF
@@ -109,13 +109,13 @@ jobs:
           import android.content.SharedPreferences;
           import android.content.pm.PackageManager;
           import android.graphics.Color;
-          import android.graphics.Matrix;
           import android.graphics.SurfaceTexture;
           import android.media.MediaPlayer;
           import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
           import android.os.Handler;
+          import android.view.Gravity;
           import android.view.KeyEvent;
           import android.view.Surface;
           import android.view.TextureView;
@@ -154,16 +154,19 @@ jobs:
 
                   textureView = new TextureView(this);
                   textureView.setSurfaceTextureListener(this);
-                  rootLayout.addView(textureView, new FrameLayout.LayoutParams(
-                          FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                          FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER);
+                  rootLayout.addView(textureView, lp);
                   setContentView(rootLayout);
 
+                  rootLayout.post(() -> applyLayoutRotation());
                   rootLayout.setOnClickListener(v -> showOrientationDialog());
               }
 
               @Override
               public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
                   videoSurface = new Surface(surface);
+                  applyLayoutRotation();
                   if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
                       requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 101);
                   } else {
@@ -172,9 +175,7 @@ jobs:
               }
 
               @Override
-              public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
-                  updateVideoTransform();
-              }
+              public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {}
 
               @Override
               public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
@@ -194,52 +195,44 @@ jobs:
                   autoLocateAndPlay();
               }
 
-              private void updateVideoTransform() {
-                  int viewW = textureView.getWidth();
-                  int viewH = textureView.getHeight();
-                  if (viewW == 0 || viewH == 0 || videoWidth == 0 || videoHeight == 0) return;
+              private void applyLayoutRotation() {
+                  int screenW = rootLayout.getWidth();
+                  int screenH = rootLayout.getHeight();
+                  if (screenW == 0 || screenH == 0) return;
 
-                  Matrix matrix = new Matrix();
-                  float px = viewW / 2f;
-                  float py = viewH / 2f;
+                  boolean isRotated = (rotationAngle == 90 || rotationAngle == 270);
+                  int targetW = isRotated ? screenH : screenW;
+                  int targetH = isRotated ? screenW : screenH;
 
-                  matrix.postRotate(rotationAngle, px, py);
+                  float scaleX = (float) targetW / (float) videoWidth;
+                  float scaleY = (float) targetH / (float) videoHeight;
+                  float scale = Math.min(scaleX, scaleY);
 
-                  float targetW = (rotationAngle == 90 || rotationAngle == 270) ? viewH : viewW;
-                  float targetH = (rotationAngle == 90 || rotationAngle == 270) ? viewW : viewH;
+                  int finalW = Math.round(videoWidth * scale);
+                  int finalH = Math.round(videoHeight * scale);
 
-                  float scaleX = targetW / (float) videoWidth;
-                  float scaleY = targetH / (float) videoHeight;
-                  float uniformScale = Math.min(scaleX, scaleY);
-
-                  float finalScaleX = (videoWidth * uniformScale) / (float) viewW;
-                  float finalScaleY = (videoHeight * uniformScale) / (float) viewH;
-
-                  matrix.postScale(finalScaleX, finalScaleY, px, py);
-                  textureView.setTransform(matrix);
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(finalW, finalH, Gravity.CENTER);
+                  textureView.setLayoutParams(lp);
+                  textureView.setRotation((float) rotationAngle);
               }
 
               private void showOrientationDialog() {
                   String[] options = {
-                      "Vertical - Right Mount (270° - Default)",
-                      "Vertical - Left Mount (90°)",
-                      "Horizontal - Normal (0°)"
+                      "Vertical - 270° (Right Mount)",
+                      "Vertical - 90° (Left Mount)",
+                      "Horizontal - 0° (Normal)"
                   };
-                  int checked = (rotationAngle == 270) ? 0 : (rotationAngle == 90 ? 1 : 2);
-
                   new AlertDialog.Builder(this)
-                          .setTitle("Display Mode (Saved Permanently)")
-                          .setSingleChoiceItems(options, checked, (dialog, which) -> {
+                          .setTitle("Select Display Rotation")
+                          .setItems(options, (dialog, which) -> {
                               if (which == 0) rotationAngle = 270;
                               else if (which == 1) rotationAngle = 90;
                               else rotationAngle = 0;
 
                               prefs.edit().putInt("rotationAngle", rotationAngle).apply();
-                              updateVideoTransform();
-                              Toast.makeText(this, "Saved: " + rotationAngle + "°", Toast.LENGTH_SHORT).show();
-                              dialog.dismiss();
+                              applyLayoutRotation();
+                              Toast.makeText(this, "Rotation set to: " + rotationAngle + "°", Toast.LENGTH_SHORT).show();
                           })
-                          .setNegativeButton("Cancel", null)
                           .show();
               }
 
@@ -304,14 +297,20 @@ jobs:
                       mediaPlayer.setSurface(videoSurface);
                       mediaPlayer.setDataSource(this, Uri.fromFile(videoList.get(currentIndex)));
                       mediaPlayer.setOnVideoSizeChangedListener((mp, w, h) -> {
-                          videoWidth = w;
-                          videoHeight = h;
-                          updateVideoTransform();
+                          if (w > 0 && h > 0) {
+                              videoWidth = w;
+                              videoHeight = h;
+                              applyLayoutRotation();
+                          }
                       });
                       mediaPlayer.setOnPreparedListener(mp -> {
-                          videoWidth = mp.getVideoWidth();
-                          videoHeight = mp.getVideoHeight();
-                          updateVideoTransform();
+                          int w = mp.getVideoWidth();
+                          int h = mp.getVideoHeight();
+                          if (w > 0 && h > 0) {
+                              videoWidth = w;
+                              videoHeight = h;
+                          }
+                          applyLayoutRotation();
                           mp.start();
                       });
                       mediaPlayer.setOnCompletionListener(mp -> playNextVideo());
